@@ -1,0 +1,80 @@
+{
+  "mode": "synthetic introspection fixture; real API and SQLite directory",
+  "cases": [
+    {
+      "case": "Unprovisioned employee denied",
+      "expected": 403,
+      "observed": 403,
+      "pass": true
+    },
+    {
+      "case": "Provision employee",
+      "expected": 201,
+      "observed": 201,
+      "pass": true
+    },
+    {
+      "case": "Provisioned without group denied",
+      "expected": 403,
+      "observed": 403,
+      "pass": true
+    },
+    {
+      "case": "Assign employee group",
+      "expected": 200,
+      "observed": 200,
+      "pass": true
+    },
+    {
+      "case": "Employee allowed",
+      "expected": 200,
+      "observed": 200,
+      "pass": true
+    },
+    {
+      "case": "External user denied",
+      "expected": 403,
+      "observed": 403,
+      "pass": true
+    },
+    {
+      "case": "Report worker allowed",
+      "expected": 200,
+      "observed": 200,
+      "pass": true
+    },
+    {
+      "case": "Report worker cannot provision",
+      "expected": 403,
+      "observed": 403,
+      "pass": true
+    },
+    {
+      "case": "Offboard employee",
+      "expected": 200,
+      "observed": 200,
+      "pass": true
+    },
+    {
+      "case": "Same token rejected after deactivation",
+      "expected": 403,
+      "observed": 403,
+      "pass": true
+    },
+    {
+      "case": "Invalid token rejected",
+      "expected": 401,
+      "observed": 401,
+      "pass": true
+    },
+    {
+      "case": "Identity provider failure denied",
+      "expected": 503,
+      "observed": 503,
+      "pass": true
+    }
+  ],
+  "passed": 12,
+  "total": 12,
+  "audit_events": 15
+}

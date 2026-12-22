@@ -1,0 +1,9 @@
+.git
+.demo
+.env
+.venv
+data
+tests
+reports
+infra
+__pycache__
