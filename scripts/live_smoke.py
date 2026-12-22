@@ -5,15 +5,16 @@ client credentials, and SCIM deactivation. No tokens/passwords are printed.
 """
 import base64
 import hashlib
-from html.parser import HTMLParser
 import json
 from pathlib import Path
+import re
 from secrets import token_urlsafe
 import time
-from urllib.parse import urlparse, parse_qs, urljoin
+from urllib.parse import urlparse, parse_qs, urlencode, urljoin
 import sys
 
 import httpx
+from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -30,14 +31,6 @@ class DemoFailure(RuntimeError):
     """Only internally authored, non-secret diagnostic messages."""
 
 
-class LoginForm(HTMLParser):
-    action = None
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        if tag=='form' and attrs.get('id')=='kc-form-login':
-            self.action=attrs.get('action')
-
-
 def service_token(http, client, secret):
     r=http.post(ENDPOINT+'/token',auth=(client,secret),data={'grant_type':'client_credentials'})
     r.raise_for_status()
@@ -49,20 +42,31 @@ def human_token(http, username, password):
     verifier=token_urlsafe(48)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     state=token_urlsafe(32)
-    page=http.get(ENDPOINT+'/auth',params={'client_id':'identitybridge-web','response_type':'code',
-                       'scope':'openid','redirect_uri':REDIRECT,'state':state,
-                       'code_challenge':challenge,'code_challenge_method':'S256','prompt':'login'})
-    page.raise_for_status()
-    form=LoginForm(); form.feed(page.text)
-    if not form.action:
-        raise DemoFailure('Expected local Keycloak login form missing')
-    action=urljoin(str(page.url),form.action)
-    if urlparse(action).netloc != 'localhost:8080' or urlparse(action).scheme!='http':
-        raise DemoFailure('Unexpected login destination (origin mismatch)')
-    logged=http.post(action,data={'username':username,'password':password})
-    if logged.status_code not in (302,303):
-        raise DemoFailure(f'Local demo login did not redirect (HTTP {logged.status_code})')
-    target=logged.headers['location']; parsed=urlparse(target)
+    auth_url=ENDPOINT+'/auth?'+urlencode({'client_id':'identitybridge-web','response_type':'code',
+        'scope':'openid','redirect_uri':REDIRECT,'state':state,
+        'code_challenge':challenge,'code_challenge_method':'S256','prompt':'login'})
+    # Use a real, isolated browser context for localhost secure-cookie behavior.
+    # No rewriting or disabling Secure/SameSite cookies or TLS verification.
+    redirect_pattern=re.compile(r'^'+re.escape(REDIRECT)+r'\?.+$')
+    with sync_playwright() as playwright:
+        browser=playwright.chromium.launch(headless=True)
+        try:
+            page=browser.new_page()
+            page.route(redirect_pattern,lambda route: route.fulfill(status=200,body='Local callback received.'))
+            page.goto(auth_url,wait_until='domcontentloaded')
+            login=page.locator('#kc-form-login')
+            login.wait_for(state='visible',timeout=15000)
+            action=urljoin(page.url,login.get_attribute('action') or '')
+            if urlparse(page.url).netloc!='localhost:8080' or urlparse(action).netloc!='localhost:8080' or urlparse(action).scheme!='http':
+                raise DemoFailure('Unexpected local login origin')
+            page.locator('#username').fill(username)
+            page.locator('#password').fill(password)
+            page.locator('#kc-login').click()
+            page.wait_for_url(redirect_pattern,timeout=30000)
+            target=page.url
+        finally:
+            browser.close()
+    parsed=urlparse(target)
     if (parsed.scheme,parsed.netloc,parsed.path)!=('http','127.0.0.1:8766','/callback'):
         raise DemoFailure('Unexpected OAuth callback (origin or path mismatch)')
     query=parse_qs(parsed.query)

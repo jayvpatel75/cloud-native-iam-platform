@@ -64,12 +64,14 @@ Requires Docker Desktop or Docker Engine with Compose, access to the official im
 
 ```sh
 python scripts/prepare_demo.py
+python -m pip install -r requirements-live.txt
+python -m playwright install chromium
 docker compose config --quiet
 docker compose up -d --build
 python scripts/live_smoke.py
 ```
 
-Set up the local Python environment above before running the smoke script. The script generates separate random local secrets, uses an authorization-code flow with S256 PKCE for fictional human accounts, obtains service access tokens using client credentials, and checks access decisions and offboarding against the real local Keycloak/FastAPI services. It prints only status outcomes. The generated realm file and `.env` are private, ignored files. Never upload or share them.
+Set up the local Python environment above before running the smoke script. The setup generates separate random local secrets. The live runner uses a fresh Playwright Chromium context for the local authorization-code flow with S256 PKCE, obtains service access tokens using client credentials, and checks access decisions and offboarding against the real local Keycloak/FastAPI services. It does not modify secure-cookie settings or bypass browser protections. It prints only status outcomes. The generated realm file and `.env` are private, ignored files. Never upload or share them.
 
 API reference: <http://127.0.0.1:8000/docs>. Keycloak administration: <http://localhost:8080>. Development services bind host ports to loopback, use HTTP only for this explicit local lab, and **must not be exposed to an external network**. The smoke runner is a local integration test, not a production login client or a generic browser automation tool.
 
