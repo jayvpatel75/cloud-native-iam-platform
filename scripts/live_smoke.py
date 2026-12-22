@@ -26,6 +26,10 @@ API = 'http://127.0.0.1:8000'
 REDIRECT = 'http://127.0.0.1:8766/callback'
 
 
+class DemoFailure(RuntimeError):
+    """Only internally authored, non-secret diagnostic messages."""
+
+
 class LoginForm(HTMLParser):
     action = None
     def handle_starttag(self, tag, attrs):
@@ -37,6 +41,7 @@ class LoginForm(HTMLParser):
 def service_token(http, client, secret):
     r=http.post(ENDPOINT+'/token',auth=(client,secret),data={'grant_type':'client_credentials'})
     r.raise_for_status()
+    print(f'PASS OAuth client credentials for {client}',flush=True)
     return r.json()['access_token']
 
 
@@ -50,22 +55,23 @@ def human_token(http, username, password):
     page.raise_for_status()
     form=LoginForm(); form.feed(page.text)
     if not form.action:
-        raise RuntimeError('Expected local Keycloak login form missing')
+        raise DemoFailure('Expected local Keycloak login form missing')
     action=urljoin(str(page.url),form.action)
     if urlparse(action).netloc != 'localhost:8080' or urlparse(action).scheme!='http':
-        raise RuntimeError('Unexpected login destination')
+        raise DemoFailure('Unexpected login destination (origin mismatch)')
     logged=http.post(action,data={'username':username,'password':password})
     if logged.status_code not in (302,303):
-        raise RuntimeError('Local demo login did not redirect')
+        raise DemoFailure(f'Local demo login did not redirect (HTTP {logged.status_code})')
     target=logged.headers['location']; parsed=urlparse(target)
     if (parsed.scheme,parsed.netloc,parsed.path)!=('http','127.0.0.1:8766','/callback'):
-        raise RuntimeError('Unexpected OAuth callback')
+        raise DemoFailure('Unexpected OAuth callback (origin or path mismatch)')
     query=parse_qs(parsed.query)
     if query.get('state') != [state] or len(query.get('code',[]))!=1:
-        raise RuntimeError('Missing authorization code or mismatched state')
+        raise DemoFailure('Missing authorization code or mismatched state')
     exchanged=http.post(ENDPOINT+'/token',data={'grant_type':'authorization_code','client_id':'identitybridge-web',
         'code':query['code'][0],'redirect_uri':REDIRECT,'code_verifier':verifier})
     exchanged.raise_for_status()
+    print(f'PASS OAuth authorization code/PKCE for fictional {username}',flush=True)
     return exchanged.json()['access_token']
 
 
@@ -80,7 +86,7 @@ def main():
                 pass
             time.sleep(2)
         else:
-            raise RuntimeError('Local services not ready')
+            raise DemoFailure('Local services not ready')
         verify=Introspector(IdentitySettings(ISSUER,ENDPOINT+'/token/introspect',keys['OIDC_CLIENT_SECRET'],local_demo=True))
         admin=service_token(http,'identity-provisioner',keys['PROVISIONER_SECRET'])
         worker=service_token(http,'report-worker',keys['WORKER_SECRET'])
@@ -88,13 +94,14 @@ def main():
             headers={'Authorization':'Bearer '+token} if token else {}
             response=http.request(method,API+path,headers=headers,json=body)
             if response.status_code!=expect:
-                raise RuntimeError(f'{method} {path}: expected {expect}, got {response.status_code}')
-            print(f'PASS {method} {path} -> {expect}')
+                raise DemoFailure(f'{method} {path}: expected {expect}, got {response.status_code}')
+            print(f'PASS {method} {path} -> {expect}',flush=True)
             return response.json()
         user_tokens={}
         for username,key,group in [('employee','EMPLOYEE_PASSWORD','employees'),('external-client','CLIENT_PASSWORD','clients'),('auditor','AUDITOR_PASSWORD','auditors')]:
             http.cookies.clear()
             token=human_token(http,username,keys[key]); principal=verify.verify(token)
+            print(f'PASS Introspection for fictional {username}',flush=True)
             listing=request('GET','/scim/v2/Users',admin)['Resources']
             existing=next((u for u in listing if u['externalId']==principal.subject),None)
             user=existing or request('POST','/scim/v2/Users',admin,{'schemas':[USERS],'externalId':principal.subject,'userName':username},201)
@@ -114,6 +121,9 @@ def main():
 if __name__=='__main__':
     try:
         main()
+    except DemoFailure as exc:
+        print('Live integration failed:',str(exc))
+        raise SystemExit(1)
     except Exception as exc:
         # Avoid library exception URLs that may include a one-time OAuth code.
         print('Live integration failed:',type(exc).__name__)

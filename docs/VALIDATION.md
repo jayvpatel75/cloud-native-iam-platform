@@ -29,3 +29,7 @@ Local dependencies already installed: FastAPI 0.110.0, Starlette 0.36.3, httpx 0
 | Input and output safety | Bounded request size, sanitized malformed JSON, no-store headers, rejected subject mutation and no bearer secrets in audited output |
 
 CI jobs: API tests and offline scenario, Keycloak live smoke, Terraform formatting/validation/mocked plan. Check their individual actual statuses on the Actions page. A configured CI job is not proof of successful execution.
+
+## Published CI evidence
+
+[Run 1](https://github.com/jayvpatel75/cloud-native-iam-platform/actions/runs/51163595260): API tests, dependency consistency, offline demo, and Terraform formatting/initialization/validation/mock tests **passed**. The live Keycloak job built and started both containers, but `live_smoke.py` failed. The integration runner was then revised to report safe stage-specific diagnostics without logging credentials or tokens. This is not yet proof of live identity interoperability; consult later run results.
