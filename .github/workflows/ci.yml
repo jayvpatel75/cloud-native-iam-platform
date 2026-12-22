@@ -31,6 +31,7 @@ jobs:
       - run: python scripts/prepare_demo.py
       - run: docker compose config --quiet
       - run: docker compose up -d --build
+      - run: python scripts/live_smoke.py --machine-only
       - run: python scripts/live_smoke.py
       - if: always()
         run: docker compose down -v

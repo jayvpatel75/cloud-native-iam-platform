@@ -14,7 +14,7 @@ from urllib.parse import urlparse, parse_qs, urlencode, urljoin
 import sys
 
 import httpx
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeout
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -43,7 +43,7 @@ def human_token(http, username, password):
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
     state=token_urlsafe(32)
     auth_url=ENDPOINT+'/auth?'+urlencode({'client_id':'identitybridge-web','response_type':'code',
-        'scope':'openid','redirect_uri':REDIRECT,'state':state,
+        'scope':'openid','redirect_uri':REDIRECT,'state':state,'response_mode':'query',
         'code_challenge':challenge,'code_challenge_method':'S256','prompt':'login'})
     # Use a real, isolated browser context for localhost secure-cookie behavior.
     # No rewriting or disabling Secure/SameSite cookies or TLS verification.
@@ -53,16 +53,29 @@ def human_token(http, username, password):
         try:
             page=browser.new_page()
             page.route(redirect_pattern,lambda route: route.fulfill(status=200,body='Local callback received.'))
+            def log_response(response):
+                parsed=urlparse(response.url)
+                if parsed.netloc=='localhost:8080' and '/login-actions/' in parsed.path:
+                    print(f'Keycloak login-action response: HTTP {response.status}',flush=True)
+            page.on('response',log_response)
             page.goto(auth_url,wait_until='domcontentloaded')
             login=page.locator('#kc-form-login')
             login.wait_for(state='visible',timeout=15000)
             action=urljoin(page.url,login.get_attribute('action') or '')
             if urlparse(page.url).netloc!='localhost:8080' or urlparse(action).netloc!='localhost:8080' or urlparse(action).scheme!='http':
                 raise DemoFailure('Unexpected local login origin')
+            print(f'PASS Local login form for fictional {username}',flush=True)
             page.locator('#username').fill(username)
             page.locator('#password').fill(password)
             page.locator('#kc-login').click()
-            page.wait_for_url(redirect_pattern,timeout=30000)
+            try:
+                page.wait_for_url(redirect_pattern,timeout=30000)
+            except BrowserTimeout:
+                # Log only known route classifications and generic markers; never HTML, URL queries or session cookies.
+                path=urlparse(page.url).path
+                category='login-actions' if '/login-actions/' in path else 'authorization' if path.endswith('/auth') else 'other'
+                marker=page.locator('#input-error, #kc-error-message, #kc-form-options').count()
+                raise DemoFailure(f'Human callback timeout; route={category}; known form/error markers={marker}')
             target=page.url
         finally:
             browser.close()
@@ -79,7 +92,7 @@ def human_token(http, username, password):
     return exchanged.json()['access_token']
 
 
-def main():
+def main(machine_only=False):
     keys=json.loads((ROOT/'.demo/credentials.json').read_text())
     with httpx.Client(timeout=5,follow_redirects=False,trust_env=False) as http:
         for _ in range(90):
@@ -101,6 +114,20 @@ def main():
                 raise DemoFailure(f'{method} {path}: expected {expect}, got {response.status_code}')
             print(f'PASS {method} {path} -> {expect}',flush=True)
             return response.json()
+        # Independent real workload/provisioning proof before attempting browser SSO.
+        request('GET','/v1/workload',worker)
+        request('GET','/scim/v2/Users',worker,expect=403)
+        listing=request('GET','/scim/v2/Users',admin)['Resources']
+        fixture=next((u for u in listing if u['externalId']=='live-provisioning-fixture'),None)
+        fixture=fixture or request('POST','/scim/v2/Users',admin,{
+            'schemas':[USERS],'externalId':'live-provisioning-fixture','userName':'machine-smoke-fixture'},201)
+        request('PATCH','/scim/v2/Users/'+fixture['id'],admin,{'schemas':[PATCH],'Operations':[{'op':'replace','path':'active','value':False}]})
+        retrieved=request('GET','/scim/v2/Users/'+fixture['id'],admin)
+        if retrieved.get('active') is not False:
+            raise DemoFailure('Expected deactivated fixture')
+        print('PASS Real Keycloak workload identity and SCIM service integration',flush=True)
+        if machine_only:
+            return
         user_tokens={}
         for username,key,group in [('employee','EMPLOYEE_PASSWORD','employees'),('external-client','CLIENT_PASSWORD','clients'),('auditor','AUDITOR_PASSWORD','auditors')]:
             http.cookies.clear()
@@ -124,7 +151,7 @@ def main():
 
 if __name__=='__main__':
     try:
-        main()
+        main(machine_only='--machine-only' in sys.argv)
     except DemoFailure as exc:
         print('Live integration failed:',str(exc))
         raise SystemExit(1)

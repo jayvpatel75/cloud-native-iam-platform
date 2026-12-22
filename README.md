@@ -68,6 +68,7 @@ python -m pip install -r requirements-live.txt
 python -m playwright install chromium
 docker compose config --quiet
 docker compose up -d --build
+python scripts/live_smoke.py --machine-only
 python scripts/live_smoke.py
 ```
 
