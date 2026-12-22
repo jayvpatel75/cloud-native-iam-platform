@@ -1,0 +1,15 @@
+.demo/
+.env
+.venv/
+data/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.sqlite*
+.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+!*.tfvars.example
+reports/local-*
+*.log
