@@ -7,7 +7,6 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-import re
 from secrets import token_urlsafe
 import time
 from urllib.parse import urlparse, parse_qs, urlencode, urljoin
@@ -47,17 +46,10 @@ def human_token(http, username, password):
         'code_challenge':challenge,'code_challenge_method':'S256','prompt':'login'})
     # Use a real, isolated browser context for localhost secure-cookie behavior.
     # No rewriting or disabling Secure/SameSite cookies or TLS verification.
-    redirect_pattern=re.compile(r'^'+re.escape(REDIRECT)+r'\?.+$')
     with sync_playwright() as playwright:
         browser=playwright.chromium.launch(headless=True)
         try:
             page=browser.new_page()
-            page.route(redirect_pattern,lambda route: route.fulfill(status=200,body='Local callback received.'))
-            def log_response(response):
-                parsed=urlparse(response.url)
-                if parsed.netloc=='localhost:8080' and '/login-actions/' in parsed.path:
-                    print(f'Keycloak login-action response: HTTP {response.status}',flush=True)
-            page.on('response',log_response)
             page.goto(auth_url,wait_until='domcontentloaded')
             login=page.locator('#kc-form-login')
             login.wait_for(state='visible',timeout=15000)
@@ -67,16 +59,23 @@ def human_token(http, username, password):
             print(f'PASS Local login form for fictional {username}',flush=True)
             page.locator('#username').fill(username)
             page.locator('#password').fill(password)
-            page.locator('#kc-login').click()
+            # Inspect the authorization response before Chromium tries to load
+            # the unbound loopback port. Never log the Location (one-time code).
+            def is_login_response(response):
+                return (response.request.method == 'POST'
+                        and response.request.is_navigation_request()
+                        and response.url == action)
             try:
-                page.wait_for_url(redirect_pattern,timeout=30000)
+                with page.expect_response(is_login_response, timeout=15000) as pending:
+                    page.locator('#kc-login').click(no_wait_after=True)
+                response = pending.value
             except BrowserTimeout:
-                # Log only known route classifications and generic markers; never HTML, URL queries or session cookies.
-                path=urlparse(page.url).path
-                category='login-actions' if '/login-actions/' in path else 'authorization' if path.endswith('/auth') else 'other'
-                marker=page.locator('#input-error, #kc-error-message, #kc-form-options').count()
-                raise DemoFailure(f'Human callback timeout; route={category}; known form/error markers={marker}')
-            target=page.url
+                raise DemoFailure('Timed out awaiting Keycloak login response')
+            if response.status not in (302, 303):
+                raise DemoFailure(f'Unexpected login response: HTTP {response.status}')
+            target = response.header_value('location') or ''
+            if not target.startswith(REDIRECT + '?'):
+                raise DemoFailure('Login did not redirect directly to the registered callback')
         finally:
             browser.close()
     parsed=urlparse(target)
