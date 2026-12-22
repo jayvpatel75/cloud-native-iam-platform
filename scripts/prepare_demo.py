@@ -34,6 +34,11 @@ def main():
         'clients':[
             client('identitybridge-api',keys['OIDC_CLIENT_SECRET'],bearerOnly=False),
             client('identitybridge-web',standardFlowEnabled=True,
+                   # This realm imports custom scopes. Explicitly map the stable
+                   # user subject for access tokens and API introspection.
+                   protocolMappers=[{'name':'subject','protocol':'openid-connect',
+                       'protocolMapper':'oidc-sub-mapper',
+                       'config':{'access.token.claim':'true','introspection.token.claim':'true'}}],
                    redirectUris=['http://127.0.0.1:8766/callback'],
                    webOrigins=['http://127.0.0.1:8766'],attributes={'pkce.code.challenge.method':'S256'}),
             client('report-worker',keys['WORKER_SECRET'],serviceAccountsEnabled=True,
